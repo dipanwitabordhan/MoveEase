@@ -1,0 +1,261 @@
+
+.vehicle-section {
+  background: #ffffff;
+  color: #123b32;
+  padding: 90px 8%;
+}
+
+.vehicle-heading {
+  max-width: 680px;
+  text-align: center;
+  margin: 0 auto 40px;
+}
+
+.vehicle-tag {
+  color: #e87935;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.vehicle-heading h2 {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: clamp(32px, 4vw, 48px);
+  margin: 15px 0;
+}
+
+.vehicle-heading h2 span {
+  color: #e87935;
+}
+
+.vehicle-heading p {
+  color: #68736d;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.vehicle-mode {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 35px;
+  flex-wrap: wrap;
+}
+
+.mode-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 13px 22px;
+  border: 1px solid #dcded8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #123b32;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-btn.active {
+  background: #123b32;
+  border-color: #123b32;
+  color: #ffffff;
+}
+
+.vehicle-recommendation {
+  max-width: 850px;
+  margin: 0 auto 35px;
+  padding: 28px;
+  border-radius: 12px;
+  background: #f8f7f2;
+}
+
+.vehicle-recommendation h3 {
+  font-size: 20px;
+  margin-bottom: 8px;
+}
+
+.vehicle-recommendation > p {
+  color: #68736d;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.move-size-options {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin: 22px 0;
+}
+
+.size-option {
+  padding: 13px 8px;
+  border: 1px solid #deded7;
+  background: #ffffff;
+  color: #123b32;
+  border-radius: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.size-option.selected {
+  background: #fff0e5;
+  border-color: #e87935;
+  color: #c45c20;
+}
+
+.recommendation-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #123b32 !important;
+}
+
+.recommendation-note svg {
+  color: #e87935;
+}
+
+.vehicle-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+
+.vehicle-card {
+  text-align: left;
+  padding: 25px 20px;
+  border: 2px solid #e9e9e2;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #123b32;
+  cursor: pointer;
+  transition: 0.25s ease;
+}
+
+.vehicle-card:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 12px 25px rgba(18, 59, 50, 0.08);
+}
+
+.vehicle-card--selected {
+  border-color: #e87935;
+  background: #fffaf6;
+}
+
+.vehicle-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 22px;
+}
+
+.vehicle-icon {
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff0e5;
+  color: #e87935;
+  border-radius: 10px;
+}
+
+.vehicle-check {
+  color: #e87935;
+}
+
+.vehicle-card h3 {
+  font-size: 19px;
+  margin-bottom: 8px;
+}
+
+.vehicle-capacity {
+  display: block;
+  color: #e87935;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
+.vehicle-card p {
+  min-height: 65px;
+  color: #68736d;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.vehicle-select-label {
+  display: block;
+  margin-top: 18px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vehicle-card--selected .vehicle-select-label {
+  color: #e87935;
+}
+
+.vehicle-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin-top: 35px;
+  padding: 24px;
+  border-radius: 10px;
+  background: #123b32;
+  color: #ffffff;
+}
+
+.summary-label {
+  color: #f4b28a;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.vehicle-summary h3 {
+  font-size: 21px;
+  margin: 7px 0;
+}
+
+.vehicle-summary p {
+  color: #d5e0dc;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.vehicle-summary > svg {
+  flex-shrink: 0;
+  color: #f4a36d;
+}
+
+@media (max-width: 1000px) {
+  .vehicle-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .move-size-options {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .vehicle-section {
+    padding: 65px 6%;
+  }
+
+  .vehicle-grid,
+  .move-size-options {
+    grid-template-columns: 1fr;
+  }
+
+  .vehicle-recommendation {
+    padding: 22px 16px;
+  }
+
+  .vehicle-summary {
+    align-items: flex-start;
+  }
+}
