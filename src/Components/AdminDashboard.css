@@ -546,3 +546,72 @@
     flex-direction: column;
   }
 }
+/* bKASH PAYMENT VERIFICATION */
+
+.admin-status--approved {
+  background: #205a3d;
+  color: #a8f0bd;
+}
+
+.admin-status--rejected {
+  background: #66352f;
+  color: #ffc0b5;
+}
+
+.admin-payment-subheading {
+  margin: 30px 0 18px;
+  font-size: 18px;
+}
+
+.admin-payment-subheading--first {
+  margin-top: 0;
+}
+
+.admin-mono {
+  font-family: monospace;
+  letter-spacing: 1px;
+}
+
+.admin-payment-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 18px;
+}
+
+.admin-approve-btn,
+.admin-reject-btn {
+  border-radius: 8px;
+  padding: 11px 22px;
+  font-size: 14px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.admin-approve-btn {
+  background: #f4a340;
+  color: #14251c;
+  border: none;
+}
+
+.admin-approve-btn:hover {
+  background: #ffb85d;
+}
+
+.admin-reject-btn {
+  background: transparent;
+  color: #ffb4a9;
+  border: 1px solid #ffb4a9;
+}
+
+.admin-reject-btn:hover {
+  background: rgba(255, 180, 169, 0.12);
+}
+
+.admin-approve-btn:disabled,
+.admin-reject-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

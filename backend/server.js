@@ -251,11 +251,7 @@ function verifyToken(req, res, next) {
     const token = authHeader.split(" ")[1];
 
     try {
-        req.user = jwt.verify(
-            token,
-            process.env.JWT_SECRET
-        );
-
+        req.user = jwt.verify(token, process.env.JWT_SECRET);
         next();
 
     } catch (error) {
@@ -278,7 +274,96 @@ function verifyAdmin(req, res, next) {
 }
 
 // ==============================
-// CREATE BOOKING API
+// PAYMENT CONFIGURATION & HELPERS
+// ==============================
+
+const PAYMENT_CASH_NOTE =
+    "The remaining balance is payable in cash after the relocation is completed.";
+
+const ADMIN_BKASH_NUMBER =
+    process.env.ADMIN_BKASH_NUMBER || "01XXXXXXXXX";
+
+const PAYMENT_AMOUNT_TOLERANCE = 1;
+
+function parsePaymentBookingId(value) {
+    const id = Number(value);
+    return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function calculatePaymentAmounts(totalCost) {
+    const total = Number(totalCost);
+    const advance = Math.round(total * 20) / 100;
+    const remaining = Math.round((total - advance) * 100) / 100;
+
+    return { total, advance, remaining };
+}
+
+function cleanBkashNumber(value) {
+    if (typeof value !== "string") {
+        return "";
+    }
+
+    let number = value.replace(/[\s-]/g, "");
+
+    if (number.startsWith("+880")) {
+        number = "0" + number.slice(4);
+    } else if (number.startsWith("880")) {
+        number = "0" + number.slice(3);
+    }
+
+    return /^01[3-9][0-9]{8}$/.test(number) ? number : "";
+}
+
+function cleanTransactionId(value) {
+    if (typeof value !== "string") {
+        return "";
+    }
+
+    const id = value.trim().toUpperCase();
+
+    return /^[A-Z0-9]{8,12}$/.test(id) ? id : "";
+}
+
+// Separate connection pool for payment review and retry requests
+const paymentPool = mysql.createPool({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+    port: process.env.DB_PORT,
+    allowPublicKeyRetrieval: true,
+    waitForConnections: true,
+    connectionLimit: 5
+}).promise();
+
+paymentPool.getConnection()
+    .then((connection) => {
+        console.log("PAYMENT DATABASE POOL READY");
+        connection.release();
+    })
+    .catch((error) => {
+        console.log("Payment database pool failed:", error.message);
+    });
+
+// CUSTOMER: GET ADMIN bKASH NUMBER
+console.log("PAYMENT CONFIG ROUTE LOADED");
+
+app.get("/api/payment-config", verifyToken, (req, res) => {
+    if (!cleanBkashNumber(ADMIN_BKASH_NUMBER)) {
+        return res.status(500).json({
+            success: false,
+            message: "Admin bKash number is not configured correctly."
+        });
+    }
+
+    res.json({
+        success: true,
+        adminBkashNumber: ADMIN_BKASH_NUMBER
+    });
+});
+
+// ==============================
+// CREATE BOOKING + PAYMENT API
 // ==============================
 
 console.log("BOOKING ROUTES LOADED");
@@ -294,7 +379,10 @@ app.post("/api/bookings", verifyToken, async (req, res) => {
         floors,
         workers,
         distance,
-        estimatedCost
+        estimatedCost,
+        senderNumber,
+        transactionId,
+        paymentAmount
     } = req.body;
 
     if (
@@ -337,17 +425,52 @@ app.post("/api/bookings", verifyToken, async (req, res) => {
         });
     }
 
-    if (Number.isNaN(distanceNum) || distanceNum < 0) {
+    if (!Number.isFinite(distanceNum) || distanceNum < 0) {
         return res.status(400).json({
             success: false,
             message: "Distance must be 0 or more."
         });
     }
 
-    if (Number.isNaN(costNum) || costNum < 0) {
+    if (!Number.isFinite(costNum) || costNum <= 0) {
         return res.status(400).json({
             success: false,
-            message: "Estimated cost is not valid."
+            message: "Estimated cost must be greater than 0."
+        });
+    }
+
+    // Validate bKash payment details before creating the booking
+    const cleanedSenderNumber = cleanBkashNumber(senderNumber);
+    const cleanedTransactionId = cleanTransactionId(transactionId);
+    const amountNum = Math.round(Number(paymentAmount) * 100) / 100;
+
+    if (!cleanedSenderNumber) {
+        return res.status(400).json({
+            success: false,
+            message: "Please enter a valid bKash sender number."
+        });
+    }
+
+    if (!cleanedTransactionId) {
+        return res.status(400).json({
+            success: false,
+            message: "Please enter a valid transaction ID (8 to 12 letters or numbers)."
+        });
+    }
+
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+        return res.status(400).json({
+            success: false,
+            message: "Please enter the amount you sent."
+        });
+    }
+
+    const { advance, remaining } = calculatePaymentAmounts(costNum);
+
+    if (Math.abs(amountNum - advance) > PAYMENT_AMOUNT_TOLERANCE) {
+        return res.status(400).json({
+            success: false,
+            message: `The advance payment must be ${advance} BDT (20% of the total cost).`
         });
     }
 
@@ -356,6 +479,8 @@ app.post("/api/bookings", verifyToken, async (req, res) => {
         : [];
 
     const conn = db.promise();
+
+    let transactionStarted = false;
 
     try {
         const [vehicleRows] = await conn.query(
@@ -406,7 +531,10 @@ app.post("/api/bookings", verifyToken, async (req, res) => {
             }
         }
 
+        // Booking and payment are saved together.
+        // If either insert fails, neither will be saved.
         await conn.beginTransaction();
+        transactionStarted = true;
 
         const [result] = await conn.query(
             `INSERT INTO bookings
@@ -445,26 +573,54 @@ app.post("/api/bookings", verifyToken, async (req, res) => {
             );
         }
 
+        // Save the bKash payment request with Pending status
+        await conn.query(
+            `INSERT INTO payments
+                (booking_id, payment_method, sender_number, payment_status,
+                 amount, transaction_id, payment_date)
+             VALUES (?, 'bKash', ?, 'Pending', ?, ?, NOW())`,
+            [
+                bookingId,
+                cleanedSenderNumber,
+                amountNum,
+                cleanedTransactionId
+            ]
+        );
+
         await conn.commit();
+        transactionStarted = false;
 
         res.status(201).json({
             success: true,
-            message: "Booking submitted successfully!",
-            bookingId
+            message: "Booking and payment details submitted successfully. Please wait for admin verification.",
+            bookingId,
+            paymentStatus: "Pending",
+            totalCost: costNum,
+            advanceAmount: advance,
+            remainingBalance: remaining
         });
 
     } catch (error) {
-        try {
-            await conn.rollback();
-        } catch (rollbackError) {
-            // Rollback failed
+        if (transactionStarted) {
+            try {
+                await conn.rollback();
+            } catch (rollbackError) {
+                console.log("Booking rollback error:", rollbackError.message);
+            }
         }
 
-        console.log("Booking Error:", error.message);
+        if (error.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                success: false,
+                message: "This transaction ID has already been used."
+            });
+        }
+
+        console.log("Booking and Payment Error:", error.message);
 
         res.status(500).json({
             success: false,
-            message: "Could not save the booking."
+            message: "Could not save the booking and payment details."
         });
     }
 });
@@ -756,6 +912,25 @@ app.put(
                 });
             }
 
+            // A booking can only be Confirmed after payment approval
+            if (status === "Confirmed") {
+                const [approvedPayments] = await conn.query(
+                    `SELECT id FROM payments
+                     WHERE booking_id = ?
+                       AND payment_method = 'bKash'
+                       AND payment_status = 'Approved'
+                     LIMIT 1`,
+                    [bookingId]
+                );
+
+                if (approvedPayments.length === 0) {
+                    return res.status(409).json({
+                        success: false,
+                        message: "This booking cannot be confirmed before its bKash payment is approved."
+                    });
+                }
+            }
+
             await conn.query(
                 "UPDATE bookings SET booking_status = ? WHERE id = ?",
                 [status, bookingId]
@@ -785,7 +960,6 @@ app.put(
 
 console.log("ADMIN WORKER ROUTES LOADED");
 
-// GET ALL WORKERS
 app.get(
     "/api/admin/workers",
     verifyToken,
@@ -814,7 +988,6 @@ app.get(
     }
 );
 
-// ADD NEW WORKER
 app.post(
     "/api/admin/workers",
     verifyToken,
@@ -864,7 +1037,6 @@ app.post(
     }
 );
 
-// UPDATE WORKER AVAILABILITY
 app.put(
     "/api/admin/workers/:id/availability",
     verifyToken,
@@ -925,53 +1097,13 @@ app.put(
 );
 
 // ==============================
-// PAYMENT APIs (DEMO PAYMENT ONLY)
+// CUSTOMER PAYMENT INFORMATION
 // ==============================
 
 console.log("PAYMENT ROUTES LOADED");
+console.log("bKASH MANUAL PAYMENT ROUTES LOADED");
 
-const PAYMENT_DEMO_NOTE = "Demo Payment only. No real money is transferred.";
-const PAYMENT_CASH_NOTE = "The remaining balance is payable in cash after the relocation is completed.";
-
-// A separate connection pool used ONLY for payments.
-// Every payment request gets its own connection, so a MySQL transaction
-// and row lock really protect against two payments at the same time,
-// even after a server restart or with more than one server running.
-const paymentPool = mysql.createPool({
-    host: process.env.DB_HOST,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-    port: process.env.DB_PORT,
-    allowPublicKeyRetrieval: true,
-    waitForConnections: true,
-    connectionLimit: 5
-}).promise();
-
-paymentPool.getConnection()
-    .then((connection) => {
-        console.log("PAYMENT DATABASE POOL READY");
-        connection.release();
-    })
-    .catch((error) => {
-        console.log("Payment database pool failed:", error.message);
-    });
-
-function parsePaymentBookingId(value) {
-    const id = Number(value);
-    return Number.isInteger(id) && id > 0 ? id : null;
-}
-
-// 20% advance and 80% remaining, calculated from the cost saved in MySQL
-function calculatePaymentAmounts(totalCost) {
-    const total = Number(totalCost);
-    const advance = Math.round(total * 20) / 100;
-    const remaining = Math.round((total - advance) * 100) / 100;
-
-    return { total, advance, remaining };
-}
-
-// GET PAYMENT INFORMATION FOR ONE OF THE USER'S BOOKINGS
+// GET PAYMENT INFORMATION FOR A BOOKING
 app.get("/api/bookings/:id/payment", verifyToken, async (req, res) => {
     const bookingId = parsePaymentBookingId(req.params.id);
 
@@ -985,9 +1117,10 @@ app.get("/api/bookings/:id/payment", verifyToken, async (req, res) => {
     const conn = db.promise();
 
     try {
-        // The booking must belong to the logged-in user
         const [bookingRows] = await conn.query(
-            "SELECT id, estimated_cost FROM bookings WHERE id = ? AND user_id = ?",
+            `SELECT id, estimated_cost, booking_status
+             FROM bookings
+             WHERE id = ? AND user_id = ?`,
             [bookingId, req.user.id]
         );
 
@@ -999,25 +1132,36 @@ app.get("/api/bookings/:id/payment", verifyToken, async (req, res) => {
         }
 
         const [payments] = await conn.query(
-            `SELECT id, payment_method, payment_status, amount, transaction_id, payment_date
+            `SELECT id, payment_status, amount, transaction_id,
+                    sender_number, payment_date, reviewed_at
              FROM payments
-             WHERE booking_id = ?
+             WHERE booking_id = ? AND payment_method = 'bKash'
              ORDER BY id DESC`,
             [bookingId]
         );
 
-        const { total, advance, remaining } = calculatePaymentAmounts(bookingRows[0].estimated_cost);
-        const hasPaid = payments.some((payment) => payment.payment_status === "Demo Paid");
+        const { total, advance, remaining } =
+            calculatePaymentAmounts(bookingRows[0].estimated_cost);
+
+        const latest = payments[0];
+        const paymentStatus = latest
+            ? latest.payment_status
+            : "Not Submitted";
+
+        const canSubmit =
+            bookingRows[0].booking_status === "Pending" &&
+            (!latest || latest.payment_status === "Rejected");
 
         res.json({
             success: true,
             bookingId,
+            bookingStatus: bookingRows[0].booking_status,
             totalCost: total,
             advanceAmount: advance,
             remainingBalance: remaining,
-            paymentStatus: hasPaid ? "Demo Paid" : "Pending",
-            isDemo: true,
-            note: PAYMENT_DEMO_NOTE,
+            adminBkashNumber: ADMIN_BKASH_NUMBER,
+            paymentStatus,
+            canSubmit,
             remainingNote: PAYMENT_CASH_NOTE,
             payments
         });
@@ -1032,8 +1176,8 @@ app.get("/api/bookings/:id/payment", verifyToken, async (req, res) => {
     }
 });
 
-// MAKE THE DEMO ADVANCE PAYMENT (20%)
-app.post("/api/bookings/:id/pay-advance", verifyToken, async (req, res) => {
+// RETRY PAYMENT FOR AN EXISTING BOOKING
+app.post("/api/bookings/:id/submit-payment", verifyToken, async (req, res) => {
     const bookingId = parsePaymentBookingId(req.params.id);
 
     if (!bookingId) {
@@ -1043,16 +1187,42 @@ app.post("/api/bookings/:id/pay-advance", verifyToken, async (req, res) => {
         });
     }
 
+    const senderNumber = cleanBkashNumber(req.body.senderNumber);
+    const transactionId = cleanTransactionId(req.body.transactionId);
+    const amount = Math.round(Number(req.body.amount) * 100) / 100;
+
+    if (!senderNumber) {
+        return res.status(400).json({
+            success: false,
+            message: "Please enter a valid bKash number."
+        });
+    }
+
+    if (!transactionId) {
+        return res.status(400).json({
+            success: false,
+            message: "Please enter a valid transaction ID."
+        });
+    }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({
+            success: false,
+            message: "Please enter the amount you sent."
+        });
+    }
+
     let connection;
 
     try {
         connection = await paymentPool.getConnection();
         await connection.beginTransaction();
 
-        // Lock the booking row. A second payment for the same booking
-        // has to wait here until this transaction is finished.
         const [bookingRows] = await connection.query(
-            "SELECT id, estimated_cost FROM bookings WHERE id = ? AND user_id = ? FOR UPDATE",
+            `SELECT id, estimated_cost, booking_status
+             FROM bookings
+             WHERE id = ? AND user_id = ?
+             FOR UPDATE`,
             [bookingId, req.user.id]
         );
 
@@ -1065,23 +1235,36 @@ app.post("/api/bookings/:id/pay-advance", verifyToken, async (req, res) => {
             });
         }
 
-        // Check for an earlier successful payment (a locking read always sees the newest data)
-        const [alreadyPaid] = await connection.query(
-            "SELECT id FROM payments WHERE booking_id = ? AND payment_status = ? FOR UPDATE",
-            [bookingId, "Demo Paid"]
-        );
-
-        if (alreadyPaid.length > 0) {
+        if (bookingRows[0].booking_status !== "Pending") {
             await connection.rollback();
 
             return res.status(409).json({
                 success: false,
-                message: "The advance for this booking has already been paid."
+                message: "Payment can only be submitted for a Pending booking."
             });
         }
 
-        // The advance is calculated from the cost saved in MySQL, never from the frontend
-        const { total, advance, remaining } = calculatePaymentAmounts(bookingRows[0].estimated_cost);
+        const [activePayments] = await connection.query(
+            `SELECT id, payment_status
+             FROM payments
+             WHERE booking_id = ?
+               AND payment_method = 'bKash'
+               AND payment_status IN ('Pending', 'Approved')
+             FOR UPDATE`,
+            [bookingId]
+        );
+
+        if (activePayments.length > 0) {
+            await connection.rollback();
+
+            return res.status(409).json({
+                success: false,
+                message: "A payment for this booking is already waiting for verification or approved."
+            });
+        }
+
+        const { advance } =
+            calculatePaymentAmounts(bookingRows[0].estimated_cost);
 
         if (!(advance > 0)) {
             await connection.rollback();
@@ -1092,28 +1275,30 @@ app.post("/api/bookings/:id/pay-advance", verifyToken, async (req, res) => {
             });
         }
 
-        const transactionId = `DEMO-${bookingId}-${Date.now()}`;
+        if (Math.abs(amount - advance) > PAYMENT_AMOUNT_TOLERANCE) {
+            await connection.rollback();
+
+            return res.status(400).json({
+                success: false,
+                message: `The advance payment must be ${advance} BDT (20% of the total cost).`
+            });
+        }
 
         await connection.query(
             `INSERT INTO payments
-                (booking_id, payment_method, payment_status, amount, transaction_id, payment_date)
-             VALUES (?, ?, ?, ?, ?, NOW())`,
-            [bookingId, "Demo Payment", "Demo Paid", advance, transactionId]
+                (booking_id, payment_method, sender_number, payment_status,
+                 amount, transaction_id, payment_date)
+             VALUES (?, 'bKash', ?, 'Pending', ?, ?, NOW())`,
+            [bookingId, senderNumber, amount, transactionId]
         );
 
         await connection.commit();
 
         res.status(201).json({
             success: true,
-            message: "Demo payment successful! " + PAYMENT_DEMO_NOTE,
+            message: "Payment details submitted. Please wait for the admin to verify your payment.",
             bookingId,
-            totalCost: total,
-            advancePaid: advance,
-            remainingBalance: remaining,
-            paymentStatus: "Demo Paid",
-            transactionId,
-            isDemo: true,
-            remainingNote: PAYMENT_CASH_NOTE
+            paymentStatus: "Pending"
         });
 
     } catch (error) {
@@ -1125,18 +1310,28 @@ app.post("/api/bookings/:id/pay-advance", verifyToken, async (req, res) => {
             }
         }
 
-        console.log("Pay Advance Error:", error.message);
-
-        if (error.code === "ER_LOCK_WAIT_TIMEOUT" || error.code === "ER_LOCK_DEADLOCK") {
+        if (error.code === "ER_DUP_ENTRY") {
             return res.status(409).json({
                 success: false,
-                message: "Another payment for this booking is being processed. Please try again."
+                message: "This transaction ID has already been used."
             });
         }
 
+        if (
+            error.code === "ER_LOCK_WAIT_TIMEOUT" ||
+            error.code === "ER_LOCK_DEADLOCK"
+        ) {
+            return res.status(409).json({
+                success: false,
+                message: "Another request for this booking is being processed. Please try again."
+            });
+        }
+
+        console.log("Submit Payment Error:", error.message);
+
         res.status(500).json({
             success: false,
-            message: "Could not process the demo payment."
+            message: "Could not submit the payment details."
         });
 
     } finally {
@@ -1145,6 +1340,212 @@ app.post("/api/bookings/:id/pay-advance", verifyToken, async (req, res) => {
         }
     }
 });
+
+// ==============================
+// ADMIN PAYMENT APIs
+// ==============================
+
+app.get(
+    "/api/admin/payments",
+    verifyToken,
+    verifyAdmin,
+    async (req, res) => {
+        try {
+            const [rows] = await db.promise().query(
+                `SELECT
+                    p.id AS payment_id,
+                    p.booking_id,
+                    u.name AS customer_name,
+                    u.email AS customer_email,
+                    u.phone AS customer_phone,
+                    p.sender_number,
+                    p.transaction_id,
+                    p.amount AS submitted_amount,
+                    b.estimated_cost,
+                    b.booking_status,
+                    p.payment_status,
+                    p.payment_date,
+                    p.reviewed_at
+                 FROM payments p
+                 JOIN bookings b ON b.id = p.booking_id
+                 JOIN users u ON u.id = b.user_id
+                 WHERE p.payment_method = 'bKash'
+                 ORDER BY (p.payment_status = 'Pending') DESC, p.id DESC`
+            );
+
+            const payments = rows.map((row) => ({
+                ...row,
+                expected_advance:
+                    calculatePaymentAmounts(row.estimated_cost).advance
+            }));
+
+            res.json({
+                success: true,
+                payments
+            });
+
+        } catch (error) {
+            console.log("Admin Get Payments Error:", error.message);
+
+            res.status(500).json({
+                success: false,
+                message: "Could not load the payment requests."
+            });
+        }
+    }
+);
+
+// APPROVE OR REJECT PAYMENT
+async function reviewPayment(req, res, decision) {
+    const paymentId = parsePaymentBookingId(req.params.id);
+
+    if (!paymentId) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid payment ID."
+        });
+    }
+
+    let connection;
+
+    try {
+        connection = await paymentPool.getConnection();
+        await connection.beginTransaction();
+
+        const [found] = await connection.query(
+            `SELECT booking_id
+             FROM payments
+             WHERE id = ? AND payment_method = 'bKash'`,
+            [paymentId]
+        );
+
+        if (found.length === 0) {
+            await connection.rollback();
+
+            return res.status(404).json({
+                success: false,
+                message: "Payment request not found."
+            });
+        }
+
+        const bookingId = found[0].booking_id;
+
+        const [bookingRows] = await connection.query(
+            "SELECT id, booking_status FROM bookings WHERE id = ? FOR UPDATE",
+            [bookingId]
+        );
+
+        const [paymentRows] = await connection.query(
+            "SELECT id, payment_status FROM payments WHERE id = ? FOR UPDATE",
+            [paymentId]
+        );
+
+        if (
+            bookingRows.length === 0 ||
+            paymentRows.length === 0
+        ) {
+            await connection.rollback();
+
+            return res.status(404).json({
+                success: false,
+                message: "Booking or payment request not found."
+            });
+        }
+
+        if (paymentRows[0].payment_status !== "Pending") {
+            await connection.rollback();
+
+            return res.status(409).json({
+                success: false,
+                message: "This payment request has already been reviewed."
+            });
+        }
+
+        if (decision === "approve") {
+            if (bookingRows[0].booking_status === "Cancelled") {
+                await connection.rollback();
+
+                return res.status(409).json({
+                    success: false,
+                    message: "This booking is cancelled, so its payment cannot be approved."
+                });
+            }
+
+            await connection.query(
+                `UPDATE payments
+                 SET payment_status = 'Approved', reviewed_at = NOW()
+                 WHERE id = ?`,
+                [paymentId]
+            );
+
+            await connection.query(
+                `UPDATE bookings
+                 SET booking_status = 'Confirmed'
+                 WHERE id = ? AND booking_status = 'Pending'`,
+                [bookingId]
+            );
+
+        } else {
+            await connection.query(
+                `UPDATE payments
+                 SET payment_status = 'Rejected', reviewed_at = NOW()
+                 WHERE id = ?`,
+                [paymentId]
+            );
+        }
+
+        await connection.commit();
+
+        res.json({
+            success: true,
+            message: decision === "approve"
+                ? "Payment approved and booking confirmed."
+                : "Payment rejected. The booking was not confirmed.",
+            paymentId,
+            bookingId,
+            paymentStatus: decision === "approve"
+                ? "Approved"
+                : "Rejected"
+        });
+
+    } catch (error) {
+        if (connection) {
+            try {
+                await connection.rollback();
+            } catch (rollbackError) {
+                // Nothing to roll back
+            }
+        }
+
+        console.log("Review Payment Error:", error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not update the payment request."
+        });
+
+    } finally {
+        if (connection) {
+            connection.release();
+        }
+    }
+}
+
+// ADMIN: APPROVE PAYMENT
+app.put(
+    "/api/admin/payments/:id/approve",
+    verifyToken,
+    verifyAdmin,
+    (req, res) => reviewPayment(req, res, "approve")
+);
+
+// ADMIN: REJECT PAYMENT
+app.put(
+    "/api/admin/payments/:id/reject",
+    verifyToken,
+    verifyAdmin,
+    (req, res) => reviewPayment(req, res, "reject")
+);
 
 // ==============================
 // START SERVER

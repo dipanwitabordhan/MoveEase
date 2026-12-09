@@ -1,4 +1,3 @@
-
 .booking-section {
   background: #f8f7f2;
   padding: 100px 7%;
@@ -232,6 +231,10 @@
   line-height: 1.6;
 }
 
+.booking-success p {
+  margin: 6px 0 0;
+}
+
 .booking-success svg {
   flex-shrink: 0;
 }
@@ -256,11 +259,12 @@
 }
 
 /* ==============================
-   DEMO PAYMENT SECTION
+   bKASH ADVANCE PAYMENT SECTION
+   (inside the booking form)
 ============================== */
 
 .booking-payment {
-  margin-top: 25px;
+  margin: 30px 0 25px;
   padding: 24px;
   border: 1px solid #e1e6e2;
   border-radius: 10px;
@@ -275,12 +279,6 @@
   color: #123b32;
   font-family: inherit;
   font-size: 20px;
-}
-
-.payment-booking-id {
-  margin-bottom: 18px;
-  color: #68766f;
-  font-size: 13px;
 }
 
 .payment-summary-row {
@@ -302,42 +300,77 @@
   color: #e87935;
 }
 
-.demo-payment-option {
+.payment-steps {
+  margin: 20px 0 6px;
+  padding-left: 20px;
+  color: #68766f;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.payment-steps strong {
+  color: #123b32;
+}
+
+.bkash-number-box {
   display: flex;
   align-items: center;
-  gap: 13px;
-  margin-top: 22px;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 18px;
   padding: 15px;
-  border: 1px solid #e1e6e2;
+  border: 1px dashed #e2136e;
   border-radius: 8px;
   background: #ffffff;
 }
 
-.demo-payment-icon {
-  width: 42px;
-  height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: #fce9f1;
-  color: #e2136e;
-  flex-shrink: 0;
-}
-
-.demo-payment-option strong {
-  color: #123b32;
-  font-size: 14px;
-}
-
-.demo-payment-option p {
-  margin-top: 5px;
+.bkash-number-label {
+  display: block;
+  margin-bottom: 4px;
   color: #68766f;
   font-size: 12px;
 }
 
-.demo-payment-note {
-  margin: 15px 0;
+.bkash-number-value {
+  color: #123b32;
+  font-family: monospace;
+  font-size: 20px;
+  letter-spacing: 1px;
+}
+
+.bkash-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid #e87935;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #e87935;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.bkash-copy-btn:hover {
+  background: #fff5eb;
+}
+
+.payment-retry-btn {
+  margin-top: 12px;
+}
+
+.payment-copy-message {
+  margin: 8px 0 0;
+  color: #17643b;
+  font-size: 12px;
+}
+
+.payment-safety-note {
+  margin: 16px 0;
   padding: 12px;
   border-radius: 7px;
   background: #fff5eb;
@@ -346,14 +379,20 @@
   line-height: 1.7;
 }
 
-.demo-pay-button {
-  margin-top: 5px;
+.payment-fields {
+  margin-top: 22px;
 }
 
-.demo-pay-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  transform: none;
+.payment-fields .booking-field:last-child {
+  margin-bottom: 0;
+}
+
+.booking-input input.payment-trx {
+  text-transform: uppercase;
+}
+
+.booking-input input.payment-trx::placeholder {
+  text-transform: none;
 }
 
 /* ==============================
@@ -399,5 +438,9 @@
 
   .booking-payment h3 {
     font-size: 19px;
+  }
+
+  .bkash-number-value {
+    font-size: 17px;
   }
 }

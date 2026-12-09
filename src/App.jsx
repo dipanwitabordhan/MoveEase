@@ -13,6 +13,7 @@ import Login from "./Components/Login";
 import Register from "./Components/Register";
 import Dashboard from "./Components/Dashboard";
 import AdminDashboard from "./Components/AdminDashboard";
+import Chatbot from "./Components/Chatbot";
 
 function App() {
   const [currentHash, setCurrentHash] = useState(window.location.hash);
@@ -41,18 +42,20 @@ function App() {
     };
   }, []);
 
+  let page;
+
   // LOGIN PAGE
   if (currentHash === "#login") {
-    return <Login />;
+    page = <Login />;
   }
 
   // REGISTER PAGE
-  if (currentHash === "#register") {
-    return <Register />;
+  else if (currentHash === "#register") {
+    page = <Register />;
   }
 
   // CUSTOMER / ADMIN DASHBOARD
-  if (currentHash === "#dashboard") {
+  else if (currentHash === "#dashboard") {
     let user = null;
 
     try {
@@ -62,53 +65,62 @@ function App() {
     }
 
     if (user?.role === "admin") {
-      return <AdminDashboard />;
+      page = <AdminDashboard />;
+    } else {
+      page = <Dashboard />;
     }
-
-    return <Dashboard />;
   }
 
   // HOMEPAGE
+  else {
+    page = (
+      <>
+        <Hero />
+
+        <Services />
+
+        <HowItWorks />
+
+        <PackageSelection
+          selectedPackage={selectedPackage}
+          setSelectedPackage={setSelectedPackage}
+          selectedServices={selectedServices}
+          setSelectedServices={setSelectedServices}
+        />
+
+        <VehicleSelection
+          selectedVehicle={selectedVehicle}
+          setSelectedVehicle={setSelectedVehicle}
+          moveSize={moveSize}
+          setMoveSize={setMoveSize}
+        />
+
+        <PriceCalculator
+          selectedPackage={selectedPackage}
+          selectedServices={selectedServices}
+          selectedVehicle={selectedVehicle}
+          moveSize={moveSize}
+          onSummaryChange={setBookingDetails}
+        />
+
+        <BookingForm
+          selectedPackage={selectedPackage}
+          selectedServices={selectedServices}
+          selectedVehicle={selectedVehicle}
+          moveSize={moveSize}
+          bookingDetails={bookingDetails}
+          setBookingDetails={setBookingDetails}
+        />
+
+        <Footer />
+      </>
+    );
+  }
+
   return (
     <>
-      <Hero />
-
-      <Services />
-
-      <HowItWorks />
-
-      <PackageSelection
-        selectedPackage={selectedPackage}
-        setSelectedPackage={setSelectedPackage}
-        selectedServices={selectedServices}
-        setSelectedServices={setSelectedServices}
-      />
-
-      <VehicleSelection
-        selectedVehicle={selectedVehicle}
-        setSelectedVehicle={setSelectedVehicle}
-        moveSize={moveSize}
-        setMoveSize={setMoveSize}
-      />
-
-      <PriceCalculator
-        selectedPackage={selectedPackage}
-        selectedServices={selectedServices}
-        selectedVehicle={selectedVehicle}
-        moveSize={moveSize}
-        onSummaryChange={setBookingDetails}
-      />
-
-      <BookingForm
-        selectedPackage={selectedPackage}
-        selectedServices={selectedServices}
-        selectedVehicle={selectedVehicle}
-        moveSize={moveSize}
-        bookingDetails={bookingDetails}
-        setBookingDetails={setBookingDetails}
-      />
-
-      <Footer />
+      {page}
+      <Chatbot />
     </>
   );
 }
